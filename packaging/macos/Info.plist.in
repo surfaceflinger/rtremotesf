@@ -56,6 +56,8 @@ SPDX-License-Identifier: CC0-1.0
             </array>
         </dict>
     </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Rtremotesf needs local network access permission to connect to rtorrent servers on the local network</string>
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>

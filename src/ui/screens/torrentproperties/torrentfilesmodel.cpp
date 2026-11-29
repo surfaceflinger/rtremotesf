@@ -54,9 +54,7 @@ namespace tremotesf {
     }
 
     TorrentFilesModel::TorrentFilesModel(Rpc* rpc, QObject* parent)
-        : BaseTorrentFilesModel(
-              {Column::Name, Column::Size, Column::ProgressBar, Column::Priority}, parent
-          ) {
+        : BaseTorrentFilesModel({Column::Name, Column::Size, Column::ProgressBar, Column::Priority}, parent) {
         setRpc(rpc);
     }
 
@@ -77,8 +75,8 @@ namespace tremotesf {
             mTorrent->setFilesEnabled(false);
         }
         mTorrent = torrent;
-        mPendingTreeRebuild = false;
         resetTree();
+        mCoroutineScope.cancelAll();
         if (mTorrent) {
             QObject::connect(mTorrent, &Torrent::filesUpdated, this, &TorrentFilesModel::update);
             QObject::connect(mTorrent, &QObject::destroyed, this, [this] { setTorrent(nullptr, true); });
@@ -127,30 +125,20 @@ namespace tremotesf {
         if (!mTorrent) {
             return;
         }
-        if (mFiles.size() != mTorrent->files().size()) {
-            if (mCreatingTree) {
-                mPendingTreeRebuild = true;
-            } else {
-                mCoroutineScope.launch(createTree());
-            }
-            return;
+        if (mRootEntry && mFiles.size() != mTorrent->files().size()) {
+            resetTree();
         }
-        if (mLoaded) {
+        if (mRootEntry) {
             updateTree(changed);
+        } else if (!mTorrent->files().empty()) {
+            mCoroutineScope.cancelAll();
+            mCoroutineScope.launch(createTree());
         }
     }
 
     Coroutine<> TorrentFilesModel::createTree() {
-        if (mCreatingTree) {
-            co_return;
-        }
-
-        mCreatingTree = true;
-        resetTree();
-
         const auto* const torrent = mTorrent;
         if (!torrent) {
-            mCreatingTree = false;
             co_return;
         }
 
@@ -167,11 +155,6 @@ namespace tremotesf {
         );
 
         if (mTorrent != torrent) {
-            mCreatingTree = false;
-            if (mPendingTreeRebuild) {
-                mPendingTreeRebuild = false;
-                mCoroutineScope.launch(createTree());
-            }
             co_return;
         }
 
@@ -179,25 +162,14 @@ namespace tremotesf {
         mRootEntry = std::move(rootEntry);
         mFiles = std::move(treeFiles);
         endResetModel();
-
-        setLoaded(true);
-        mCreatingTree = false;
-
-        if (mPendingTreeRebuild) {
-            mPendingTreeRebuild = false;
-            mCoroutineScope.launch(createTree());
-        } else if (mFiles.size() != mTorrent->files().size()) {
-            mCoroutineScope.launch(createTree());
-        }
     }
 
     void TorrentFilesModel::resetTree() {
-        if (mLoaded) {
+        if (mRootEntry) {
             beginResetModel();
             mRootEntry.reset();
             mFiles.clear();
             endResetModel();
-            setLoaded(false);
         }
     }
 
@@ -208,6 +180,4 @@ namespace tremotesf {
             file->update(json.wanted, TorrentFilesModelEntry::fromFilePriority(json.priority), json.completedSize);
         });
     }
-
-    void TorrentFilesModel::setLoaded(bool loaded) { mLoaded = loaded; }
 }
