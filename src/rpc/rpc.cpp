@@ -325,7 +325,8 @@ namespace tremotesf {
         QVariantList values{};
         bool success = true;
         QString errorMessage{};
-        for (const auto& result : response.value.toList()) {
+        const auto results = response.value.toList();
+        for (const auto& result : results) {
             if (result.typeId() == QMetaType::QVariantMap) {
                 if (success) {
                     const auto fault = result.toMap();
@@ -643,7 +644,8 @@ namespace tremotesf {
         for (auto [command, value] : properties.asKeyValueRange()) {
             if (value.typeId() == QMetaType::QVariantList) {
                 QVariantList parameters{QString{}};
-                for (const auto& item : value.toList()) {
+                const auto items = value.toList();
+                for (const auto& item : items) {
                     parameters.append(item);
                 }
                 commands.push_back({command, std::move(parameters)});
@@ -910,7 +912,8 @@ namespace tremotesf {
 
     Coroutine<> Rpc::getServerSettings() {
         std::vector<Command> commands{};
-        for (const auto& command : ServerSettings::requestCommands()) {
+        const auto requestCommands = ServerSettings::requestCommands();
+        for (const auto& command : requestCommands) {
             commands.push_back({command, {QString{}}});
         }
         const auto response = co_await callBatch(std::move(commands));
@@ -993,7 +996,8 @@ namespace tremotesf {
 
     Coroutine<> Rpc::getTorrents() {
         QVariantList parameters{QString{}, torrentsView};
-        for (const auto& field : Torrent::updateFields()) {
+        const auto updateFields = Torrent::updateFields();
+        for (const auto& field : updateFields) {
             parameters.append(field);
         }
         const auto response = co_await call({"d.multicall2"_L1, std::move(parameters)});
@@ -1055,7 +1059,8 @@ namespace tremotesf {
 
     Coroutine<> Rpc::getServerStats() {
         std::vector<Command> commands{};
-        for (const auto& command : ServerStats::requestCommands()) {
+        const auto requestCommands = ServerStats::requestCommands();
+        for (const auto& command : requestCommands) {
             commands.push_back({command, {QString{}}});
         }
         const auto response = co_await callBatch(std::move(commands));

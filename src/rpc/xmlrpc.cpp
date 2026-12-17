@@ -84,20 +84,24 @@ namespace tremotesf::xmlrpc {
                 out.append(value.toByteArray().toBase64());
                 out.append("</base64>");
                 break;
-            case QMetaType::QStringList:
+            case QMetaType::QStringList: {
                 out.append("<array><data>");
-                for (const auto& item : value.toStringList()) {
+                const auto items = value.toStringList();
+                for (const auto& item : items) {
                     appendValue(out, item);
                 }
                 out.append("</data></array>");
                 break;
-            case QMetaType::QVariantList:
+            }
+            case QMetaType::QVariantList: {
                 out.append("<array><data>");
-                for (const auto& item : value.toList()) {
+                const auto items = value.toList();
+                for (const auto& item : items) {
                     appendValue(out, item);
                 }
                 out.append("</data></array>");
                 break;
+            }
             case QMetaType::QVariantMap:
                 out.append("<struct>");
                 for (auto [key, item] : value.toMap().asKeyValueRange()) {

@@ -237,7 +237,8 @@ namespace tremotesf {
         }
         case TorrentData::UpdateKey::Labels: {
             std::vector<QString> newLabels{};
-            for (const auto& label : value.toString().split(QLatin1Char('\n'))) {
+            const auto splitLabels = value.toString().split(QLatin1Char('\n'));
+            for (const auto& label : splitLabels) {
                 if (!label.isEmpty()) {
                     newLabels.push_back(label);
                 }

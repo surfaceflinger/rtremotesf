@@ -14,7 +14,8 @@ namespace tremotesf::impl {
     namespace {
         QString normalizeUnixPath(QStringView path) {
             QStringList parts{};
-            for (const auto& part : path.split('/')) {
+            const auto splitParts = path.split('/');
+            for (const auto& part : splitParts) {
                 if (part.isEmpty() || part == "."_L1) {
                     continue;
                 }

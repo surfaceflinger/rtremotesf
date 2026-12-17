@@ -70,7 +70,8 @@ namespace tremotesf::scgi {
         if (headerEnd == -1) {
             return false;
         }
-        for (const auto& line : data.first(headerEnd).split('\n')) {
+        const auto lines = data.first(headerEnd).split('\n');
+        for (const auto& line : lines) {
             const auto trimmed = line.trimmed();
             const auto colon = trimmed.indexOf(':');
             if (colon == -1) {
@@ -98,7 +99,8 @@ namespace tremotesf::scgi {
         }
 
         qsizetype contentLength = -1;
-        for (const auto& line : data.first(headerEnd).split('\n')) {
+        const auto lines = data.first(headerEnd).split('\n');
+        for (const auto& line : lines) {
             const auto trimmed = line.trimmed();
             const auto colon = trimmed.indexOf(':');
             if (colon == -1) {
