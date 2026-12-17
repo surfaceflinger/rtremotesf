@@ -55,88 +55,7 @@ namespace tremotesf {
         };
     }
 
-    ServerSettings::ServerSettings(Rpc* rpc, QObject* parent) : QObject(parent), mRpc(rpc), mSaveOnSet(true) {}
-
-    void ServerSettings::setDownloadDirectory(const QString& directory) {
-        if (directory != mData.downloadDirectory) {
-            mData.downloadDirectory = directory;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setDownloadSpeedLimited(bool limited) {
-        if (limited != mData.downloadSpeedLimited) {
-            mData.downloadSpeedLimited = limited;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setDownloadSpeedLimit(int limit) {
-        if (limit != mData.downloadSpeedLimit) {
-            mData.downloadSpeedLimit = limit;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setUploadSpeedLimited(bool limited) {
-        if (limited != mData.uploadSpeedLimited) {
-            mData.uploadSpeedLimited = limited;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setUploadSpeedLimit(int limit) {
-        if (limit != mData.uploadSpeedLimit) {
-            mData.uploadSpeedLimit = limit;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setPeerPort(int port) {
-        if (port != mData.peerPort) {
-            mData.peerPort = port;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setRandomPortEnabled(bool enabled) {
-        if (enabled != mData.randomPortEnabled) {
-            mData.randomPortEnabled = enabled;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setEncryptionMode(ServerSettingsData::EncryptionMode mode) {
-        if (mode != mData.encryptionMode) {
-            mData.encryptionMode = mode;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setPexEnabled(bool enabled) {
-        if (enabled != mData.pexEnabled) {
-            mData.pexEnabled = enabled;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setDhtEnabled(bool enabled) {
-        if (enabled != mData.dhtEnabled) {
-            mData.dhtEnabled = enabled;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    void ServerSettings::setMaximumPeersPerTorrent(int peers) {
-        if (peers != mData.maximumPeersPerTorrent) {
-            mData.maximumPeersPerTorrent = peers;
-            if (mSaveOnSet) save();
-        }
-    }
-
-    bool ServerSettings::saveOnSet() const { return mSaveOnSet; }
-
-    void ServerSettings::setSaveOnSet(bool save) { mSaveOnSet = save; }
+    ServerSettings::ServerSettings(Rpc* rpc, QObject* parent) : QObject(parent), mRpc(rpc) {}
 
     void ServerSettings::update(const QVariantList& values) {
         if (values.size() < requestCommands().size()) {
@@ -180,19 +99,68 @@ namespace tremotesf {
         }
     }
 
-    void ServerSettings::save() const {
-        mRpc->setSessionProperties(
-            {{"directory.default.set"_L1, mData.downloadDirectory},
-             {"throttle.global_down.max_rate.set"_L1,
-              mData.downloadSpeedLimited ? static_cast<qint64>(mData.downloadSpeedLimit) * bytesInKilobyte : qint64{0}},
-             {"throttle.global_up.max_rate.set"_L1,
-              mData.uploadSpeedLimited ? static_cast<qint64>(mData.uploadSpeedLimit) * bytesInKilobyte : qint64{0}},
-             {"network.listen.port.set"_L1, mData.peerPort},
-             {"network.listen.port.random.set"_L1, mData.randomPortEnabled ? 1 : 0},
-             {"protocol.encryption.set"_L1, encryptionModeToString(mData.encryptionMode)},
-             {"protocol.pex.set"_L1, mData.pexEnabled ? 1 : 0},
-             {"dht.mode.set"_L1, mData.dhtEnabled ? "auto"_L1 : "disable"_L1},
-             {"throttle.max_peers.normal.set"_L1, mData.maximumPeersPerTorrent}}
-        );
+    void ServerSettings::save(ServerSettingsToSave changes) {
+        QVariantMap properties{};
+
+        if (changes.downloadDirectory) {
+            mData.downloadDirectory = std::move(*changes.downloadDirectory);
+            properties.insert("directory.default.set"_L1, mData.downloadDirectory);
+        }
+
+        if (changes.downloadSpeedLimited || changes.downloadSpeedLimit) {
+            if (changes.downloadSpeedLimited) {
+                mData.downloadSpeedLimited = *changes.downloadSpeedLimited;
+            }
+            if (changes.downloadSpeedLimit) {
+                mData.downloadSpeedLimit = *changes.downloadSpeedLimit;
+            }
+            properties.insert(
+                "throttle.global_down.max_rate.set"_L1,
+                mData.downloadSpeedLimited ? static_cast<qint64>(mData.downloadSpeedLimit) * bytesInKilobyte : qint64{0}
+            );
+        }
+
+        if (changes.uploadSpeedLimited || changes.uploadSpeedLimit) {
+            if (changes.uploadSpeedLimited) {
+                mData.uploadSpeedLimited = *changes.uploadSpeedLimited;
+            }
+            if (changes.uploadSpeedLimit) {
+                mData.uploadSpeedLimit = *changes.uploadSpeedLimit;
+            }
+            properties.insert(
+                "throttle.global_up.max_rate.set"_L1,
+                mData.uploadSpeedLimited ? static_cast<qint64>(mData.uploadSpeedLimit) * bytesInKilobyte : qint64{0}
+            );
+        }
+
+        if (changes.peerPort) {
+            mData.peerPort = *changes.peerPort;
+            properties.insert("network.listen.port.set"_L1, mData.peerPort);
+        }
+        if (changes.randomPortEnabled) {
+            mData.randomPortEnabled = *changes.randomPortEnabled;
+            properties.insert("network.listen.port.random.set"_L1, mData.randomPortEnabled ? 1 : 0);
+        }
+        if (changes.encryptionMode) {
+            mData.encryptionMode = *changes.encryptionMode;
+            properties.insert("protocol.encryption.set"_L1, encryptionModeToString(mData.encryptionMode));
+        }
+        if (changes.pexEnabled) {
+            mData.pexEnabled = *changes.pexEnabled;
+            properties.insert("protocol.pex.set"_L1, mData.pexEnabled ? 1 : 0);
+        }
+        if (changes.dhtEnabled) {
+            mData.dhtEnabled = *changes.dhtEnabled;
+            properties.insert("dht.mode.set"_L1, mData.dhtEnabled ? "auto"_L1 : "disable"_L1);
+        }
+        if (changes.maximumPeersPerTorrent) {
+            mData.maximumPeersPerTorrent = *changes.maximumPeersPerTorrent;
+            properties.insert("throttle.max_peers.normal.set"_L1, mData.maximumPeersPerTorrent);
+        }
+
+        if (!properties.isEmpty()) {
+            emit changed();
+            mRpc->setSessionProperties(std::move(properties));
+        }
     }
 }

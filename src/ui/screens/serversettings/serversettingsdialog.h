@@ -7,6 +7,8 @@
 
 #include <QDialog>
 
+#include "rpc/serversettings.h"
+
 class QCheckBox;
 class QComboBox;
 class QSpinBox;
@@ -48,6 +50,9 @@ namespace tremotesf {
         QCheckBox* mPexCheckBox = nullptr;
         QCheckBox* mDhtCheckBox = nullptr;
         QSpinBox* mTorrentPeerLimitSpinBox = nullptr;
+
+        ServerSettingsToSave mChanges{};
+        bool mLoadingSettings = false;
     };
 }
 

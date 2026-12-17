@@ -626,7 +626,7 @@ namespace tremotesf {
                 commands.push_back({command, {QString{}, std::move(value)}});
             }
         }
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands)));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
     }
 
     void Rpc::setTorrentsLabels(std::span<const int> ids, std::span<const QString> labels) {

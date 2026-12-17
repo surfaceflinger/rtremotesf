@@ -5,6 +5,8 @@
 #ifndef TREMOTESF_RPC_SERVERSETTINGS_H
 #define TREMOTESF_RPC_SERVERSETTINGS_H
 
+#include <optional>
+
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
@@ -42,6 +44,24 @@ namespace tremotesf {
         int maximumPeersPerTorrent = 0;
     };
 
+    struct ServerSettingsToSave {
+        std::optional<QString> downloadDirectory;
+
+        std::optional<bool> downloadSpeedLimited;
+        std::optional<int> downloadSpeedLimit;
+        std::optional<bool> uploadSpeedLimited;
+        std::optional<int> uploadSpeedLimit;
+
+        std::optional<int> peerPort;
+        std::optional<bool> randomPortEnabled;
+
+        std::optional<ServerSettingsData::EncryptionMode> encryptionMode;
+        std::optional<bool> pexEnabled;
+        std::optional<bool> dhtEnabled;
+
+        std::optional<int> maximumPeersPerTorrent;
+    };
+
     class ServerSettings final : public QObject {
         Q_OBJECT
 
@@ -50,32 +70,14 @@ namespace tremotesf {
 
         static QStringList requestCommands();
 
-        void setDownloadDirectory(const QString& directory);
-
-        void setDownloadSpeedLimited(bool limited);
-        void setDownloadSpeedLimit(int limit);
-        void setUploadSpeedLimited(bool limited);
-        void setUploadSpeedLimit(int limit);
-
-        void setPeerPort(int port);
-        void setRandomPortEnabled(bool enabled);
-        void setEncryptionMode(ServerSettingsData::EncryptionMode mode);
-        void setPexEnabled(bool enabled);
-        void setDhtEnabled(bool enabled);
-        void setMaximumPeersPerTorrent(int peers);
-
-        [[nodiscard]] bool saveOnSet() const;
-        void setSaveOnSet(bool save);
-
         void update(const QVariantList& values);
-        void save() const;
+        void save(ServerSettingsToSave changes);
 
         [[nodiscard]] const ServerSettingsData& data() const { return mData; };
 
     private:
         Rpc* mRpc;
         ServerSettingsData mData;
-        bool mSaveOnSet;
 
     signals:
         void changed();

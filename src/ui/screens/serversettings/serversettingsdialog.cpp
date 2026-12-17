@@ -74,25 +74,7 @@ namespace tremotesf {
     }
 
     void ServerSettingsDialog::accept() {
-        ServerSettings* settings = mRpc->serverSettings();
-
-        settings->setSaveOnSet(false);
-
-        settings->setDownloadDirectory(mDownloadDirectoryWidget->path());
-        settings->setDownloadSpeedLimited(mDownloadSpeedLimitCheckBox->isChecked());
-        settings->setDownloadSpeedLimit(mDownloadSpeedLimitSpinBox->value());
-        settings->setUploadSpeedLimited(mUploadSpeedLimitCheckBox->isChecked());
-        settings->setUploadSpeedLimit(mUploadSpeedLimitSpinBox->value());
-        settings->setPeerPort(mPeerPortSpinBox->value());
-        settings->setRandomPortEnabled(mRandomPortCheckBox->isChecked());
-        settings->setEncryptionMode(encryptionModeFromComboBoxItem(mEncryptionComboBox->currentIndex()));
-        settings->setPexEnabled(mPexCheckBox->isChecked());
-        settings->setDhtEnabled(mDhtCheckBox->isChecked());
-        settings->setMaximumPeersPerTorrent(mTorrentPeerLimitSpinBox->value());
-
-        settings->save();
-        settings->setSaveOnSet(true);
-
+        mRpc->serverSettings()->save(std::move(mChanges));
         QDialog::accept();
     }
 
@@ -122,6 +104,10 @@ namespace tremotesf {
 
         mDownloadDirectoryWidget = new RemoteDirectorySelectionWidget(this);
         mDownloadDirectoryWidget->setup({}, mRpc);
+        QObject::connect(mDownloadDirectoryWidget, &RemoteDirectorySelectionWidget::pathChanged, this, [this] {
+            if (mLoadingSettings) return;
+            mChanges.downloadDirectory = mDownloadDirectoryWidget->path();
+        });
         downloadingPageLayout->addRow(qApp->translate("tremotesf", "Download directory:"), mDownloadDirectoryWidget);
 
         mSpeedPageWidget = new QWidget(this);
@@ -143,12 +129,20 @@ namespace tremotesf {
 
         //: Download speed limit input field label
         mDownloadSpeedLimitCheckBox = new QCheckBox(qApp->translate("tremotesf", "Download:"), this);
+        QObject::connect(mDownloadSpeedLimitCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+            if (mLoadingSettings) return;
+            mChanges.downloadSpeedLimited = checked;
+        });
         speedLimitsGroupBoxLayout->addWidget(mDownloadSpeedLimitCheckBox, 0, 0, 1, 2);
 
         mDownloadSpeedLimitSpinBox = new QSpinBox(this);
         mDownloadSpeedLimitSpinBox->setEnabled(false);
         setSpinBoxLimits(mDownloadSpeedLimitSpinBox, speedLimitKbpsRange);
         mDownloadSpeedLimitSpinBox->setSuffix(suffix);
+        QObject::connect(mDownloadSpeedLimitSpinBox, &QSpinBox::valueChanged, this, [this](int value) {
+            if (mLoadingSettings) return;
+            mChanges.downloadSpeedLimit = value;
+        });
         QObject::connect(
             mDownloadSpeedLimitCheckBox,
             &QCheckBox::toggled,
@@ -159,12 +153,20 @@ namespace tremotesf {
 
         //: Upload speed limit input field label
         mUploadSpeedLimitCheckBox = new QCheckBox(qApp->translate("tremotesf", "Upload:"), this);
+        QObject::connect(mUploadSpeedLimitCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+            if (mLoadingSettings) return;
+            mChanges.uploadSpeedLimited = checked;
+        });
         speedLimitsGroupBoxLayout->addWidget(mUploadSpeedLimitCheckBox, 2, 0, 1, 2);
 
         mUploadSpeedLimitSpinBox = new QSpinBox(this);
         mUploadSpeedLimitSpinBox->setEnabled(false);
         setSpinBoxLimits(mUploadSpeedLimitSpinBox, speedLimitKbpsRange);
         mUploadSpeedLimitSpinBox->setSuffix(suffix);
+        QObject::connect(mUploadSpeedLimitSpinBox, &QSpinBox::valueChanged, this, [this](int value) {
+            if (mLoadingSettings) return;
+            mChanges.uploadSpeedLimit = value;
+        });
         QObject::connect(
             mUploadSpeedLimitCheckBox,
             &QCheckBox::toggled,
@@ -194,10 +196,18 @@ namespace tremotesf {
 
         mPeerPortSpinBox = new QSpinBox(this);
         setSpinBoxLimits(mPeerPortSpinBox, portsRange);
+        QObject::connect(mPeerPortSpinBox, &QSpinBox::valueChanged, this, [this](int value) {
+            if (mLoadingSettings) return;
+            mChanges.peerPort = value;
+        });
         connectionGroupBoxLayout->addRow(qApp->translate("tremotesf", "Peer port:"), mPeerPortSpinBox);
 
         //: Check box label
         mRandomPortCheckBox = new QCheckBox(qApp->translate("tremotesf", "Random port on rtorrent start"), this);
+        QObject::connect(mRandomPortCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+            if (mLoadingSettings) return;
+            mChanges.randomPortEnabled = checked;
+        });
         connectionGroupBoxLayout->addRow(mRandomPortCheckBox);
 
         mEncryptionComboBox = new QComboBox();
@@ -217,14 +227,26 @@ namespace tremotesf {
                 break;
             }
         }
+        QObject::connect(mEncryptionComboBox, &QComboBox::currentIndexChanged, this, [this](int index) {
+            if (mLoadingSettings) return;
+            mChanges.encryptionMode = encryptionModeFromComboBoxItem(index);
+        });
         connectionGroupBoxLayout->addRow(qApp->translate("tremotesf", "Encryption:"), mEncryptionComboBox);
 
         //: Check box label
         mPexCheckBox = new QCheckBox(qApp->translate("tremotesf", "Enable PEX (Peer exchange)"), this);
+        QObject::connect(mPexCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+            if (mLoadingSettings) return;
+            mChanges.pexEnabled = checked;
+        });
         connectionGroupBoxLayout->addRow(mPexCheckBox);
 
         //: Check box label
         mDhtCheckBox = new QCheckBox(qApp->translate("tremotesf", "Enable DHT"), this);
+        QObject::connect(mDhtCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+            if (mLoadingSettings) return;
+            mChanges.dhtEnabled = checked;
+        });
         connectionGroupBoxLayout->addRow(mDhtCheckBox);
 
         networkPageLayout->addWidget(connectionGroupBox);
@@ -235,6 +257,10 @@ namespace tremotesf {
 
         mTorrentPeerLimitSpinBox = new QSpinBox(this);
         setSpinBoxLimits(mTorrentPeerLimitSpinBox, peersLimitRange);
+        QObject::connect(mTorrentPeerLimitSpinBox, &QSpinBox::valueChanged, this, [this](int value) {
+            if (mLoadingSettings) return;
+            mChanges.maximumPeersPerTorrent = value;
+        });
         peerLimitsGroupBoxLayout->addRow(
             qApp->translate("tremotesf", "Maximum peers per torrent:"),
             mTorrentPeerLimitSpinBox
@@ -256,6 +282,7 @@ namespace tremotesf {
     }
 
     void ServerSettingsDialog::loadSettings() {
+        mLoadingSettings = true;
         const ServerSettings* settings = mRpc->serverSettings();
 
         mDownloadDirectoryWidget->resetPath(settings->data().downloadDirectory);
@@ -274,5 +301,7 @@ namespace tremotesf {
         mPexCheckBox->setChecked(settings->data().pexEnabled);
         mDhtCheckBox->setChecked(settings->data().dhtEnabled);
         mTorrentPeerLimitSpinBox->setValue(settings->data().maximumPeersPerTorrent);
+        mChanges = {};
+        mLoadingSettings = false;
     }
 }
