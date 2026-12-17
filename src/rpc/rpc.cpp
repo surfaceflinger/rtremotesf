@@ -84,6 +84,58 @@ namespace tremotesf {
                 }
             });
         }
+
+        std::vector<QString> collectPathsToDelete(
+            const QVariantList& infoValues, std::span<const QString> hashes, const QString& configuredDownloadDirectory
+        ) {
+            std::vector<QString> pathsToDelete(hashes.size());
+            if (infoValues.size() < 2) {
+                return pathsToDelete;
+            }
+            std::vector<QString> protectedDirectories{};
+            for (const QString& dir :
+                 {infoValues.at(0).toString(), infoValues.at(1).toString(), configuredDownloadDirectory}) {
+                if (!dir.isEmpty()) {
+                    protectedDirectories.push_back(dir);
+                }
+            }
+
+            for (size_t i = 0; i < hashes.size(); ++i) {
+                const qsizetype baseIndex = 2 + (static_cast<qsizetype>(i) * 3);
+                if (baseIndex + 2 >= infoValues.size()) {
+                    break;
+                }
+                const auto& basePathVal = infoValues.at(baseIndex);
+                const auto& dirVal = infoValues.at(baseIndex + 1);
+                const auto& multiFileVal = infoValues.at(baseIndex + 2);
+                if (!basePathVal.isValid() || !dirVal.isValid() || !multiFileVal.isValid()) {
+                    continue;
+                }
+                const auto path = basePathVal.toString();
+                const auto directoryPath = dirVal.toString();
+                auto containmentDirectory = directoryPath;
+                if ((multiFileVal.toBool() || multiFileVal.toInt() != 0) && path == directoryPath) {
+                    // For multi-file torrents rtorrent stores the torrent root in both fields.
+                    // Allow deleting that root, but only as a child of its parent directory.
+                    const auto separatorIndex = directoryPath.lastIndexOf(QLatin1Char('/'));
+                    if (separatorIndex <= 0) {
+                        warning().log("Refusing to delete '{}': torrent root has no safe parent directory", path);
+                        continue;
+                    }
+                    containmentDirectory = directoryPath.left(separatorIndex);
+                }
+                if (isSafeToDeletePath(path, containmentDirectory, protectedDirectories)) {
+                    pathsToDelete[i] = path;
+                } else {
+                    warning().log(
+                        "Refusing to delete '{}': path is not a safe child of torrent directory '{}'",
+                        path,
+                        containmentDirectory
+                    );
+                }
+            }
+            return pathsToDelete;
+        }
     }
 
     QString Rpc::Status::toString() const {
@@ -228,7 +280,7 @@ namespace tremotesf {
         return torrent->data().hashString + suffix;
     }
 
-    std::vector<Rpc::Command> Rpc::commandsForTorrents(std::span<const int> ids, QString method) const {
+    std::vector<Rpc::Command> Rpc::commandsForTorrents(std::span<const int> ids, const QString& method) const {
         std::vector<Command> commands{};
         commands.reserve(ids.size());
         for (const int id : ids) {
@@ -239,16 +291,21 @@ namespace tremotesf {
         return commands;
     }
 
-    Coroutine<RequestRouter::Response> Rpc::call(Command command, bool updateIfSuccessful, bool allowRetry) {
-        auto response = co_await mRequestRouter->call(command.method, std::move(command.parameters), allowRetry);
-        if (updateIfSuccessful && response.success && isConnected()) {
+    Coroutine<RequestRouter::Response>
+    Rpc::call(Command command, UpdateOnSuccess updateIfSuccessful, RetryOnError allowRetry) {
+        auto response = co_await mRequestRouter->call(
+            std::move(command.method),
+            std::move(command.parameters),
+            allowRetry == RetryOnError::Yes
+        );
+        if (updateIfSuccessful == UpdateOnSuccess::Yes && response.success && isConnected()) {
             mBackgroundRequestsCoroutineScope.launch(updateData());
         }
         co_return response;
     }
 
     Coroutine<RequestRouter::Response>
-    Rpc::callBatch(std::vector<Command> commands, bool updateIfSuccessful, bool allowRetry) {
+    Rpc::callBatch(std::vector<Command> commands, UpdateOnSuccess updateIfSuccessful, RetryOnError allowRetry) {
         if (commands.empty()) {
             co_return RequestRouter::Response{.value = QVariantList{}, .success = true};
         }
@@ -259,7 +316,8 @@ namespace tremotesf {
             calls.append(QVariantMap{{u"methodName"_s, command.method}, {u"params"_s, std::move(command.parameters)}});
         }
 
-        auto response = co_await mRequestRouter->call("system.multicall"_L1, {std::move(calls)}, allowRetry);
+        auto response =
+            co_await mRequestRouter->call("system.multicall"_L1, {std::move(calls)}, allowRetry == RetryOnError::Yes);
         if (!response.success) {
             co_return response;
         }
@@ -281,7 +339,7 @@ namespace tremotesf {
             }
         }
 
-        if (updateIfSuccessful && success && isConnected()) {
+        if (updateIfSuccessful == UpdateOnSuccess::Yes && success && isConnected()) {
             mBackgroundRequestsCoroutineScope.launch(updateData());
         }
         co_return RequestRouter::Response{
@@ -352,7 +410,8 @@ namespace tremotesf {
             co_return;
         }
 
-        auto response = co_await call({"load.raw"_L1, {QString{}, loaded->data}}, false, false);
+        auto response =
+            co_await call({"load.raw"_L1, {QString{}, loaded->data}}, UpdateOnSuccess::No, RetryOnError::No);
         if (!response.success) {
             emit torrentAddError(filePath);
             co_return;
@@ -432,14 +491,15 @@ namespace tremotesf {
     }
 
     Coroutine<> Rpc::addTorrentLink(QString method, QVariantList parameters, QString link) {
-        const auto response = co_await call(Command{std::move(method), std::move(parameters)}, false, false);
+        const auto response =
+            co_await call(Command{std::move(method), std::move(parameters)}, UpdateOnSuccess::No, RetryOnError::No);
         if (!response.success) {
             emit torrentAddError(link);
         }
     }
 
     Coroutine<> Rpc::applyAddedTorrentSettings(
-        const QString& hash,
+        QString hash,
         QString downloadDirectory,
         std::span<const int> unwantedFiles,
         std::span<const int> highPriorityFiles,
@@ -476,13 +536,15 @@ namespace tremotesf {
         auto commands = commandsForTorrents(ids, "d.update_priorities"_L1);
         const auto startCommands = commandsForTorrents(ids, "d.start"_L1);
         commands.insert(commands.end(), startCommands.begin(), startCommands.end());
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), UpdateOnSuccess::Yes));
     }
 
     void Rpc::startTorrentsNow(std::span<const int> ids) { startTorrents(ids); }
 
     void Rpc::pauseTorrents(std::span<const int> ids) {
-        mBackgroundRequestsCoroutineScope.launch(callBatch(commandsForTorrents(ids, "d.stop"_L1), true));
+        mBackgroundRequestsCoroutineScope.launch(
+            callBatch(commandsForTorrents(ids, "d.stop"_L1), UpdateOnSuccess::Yes)
+        );
     }
 
     void Rpc::removeTorrents(std::span<const int> ids, bool deleteFiles) {
@@ -504,15 +566,17 @@ namespace tremotesf {
             for (auto& hash : hashes) {
                 commands.push_back({"d.erase"_L1, {std::move(hash)}});
             }
-            mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true, false));
+            mBackgroundRequestsCoroutineScope.launch(
+                callBatch(std::move(commands), UpdateOnSuccess::Yes, RetryOnError::No)
+            );
         }
     }
 
     Coroutine<> Rpc::removeTorrentsImpl(std::vector<QString> hashes, bool deleteFiles) {
-        std::vector<QString> pathsToDelete(hashes.size());
+        std::vector<QString> pathsToDelete{};
         if (deleteFiles && !hashes.empty()) {
             std::vector<Command> infoCommands{};
-            infoCommands.reserve(2 + hashes.size() * 3);
+            infoCommands.reserve(2 + (hashes.size() * 3));
             infoCommands.push_back({"directory.default.realpath.or_empty"_L1, {QString{}}});
             infoCommands.push_back({"session.path.realpath.or_empty"_L1, {QString{}}});
             for (const auto& hash : hashes) {
@@ -522,54 +586,8 @@ namespace tremotesf {
             }
 
             const auto infoResponse = co_await callBatch(std::move(infoCommands));
-            const auto infoValues = infoResponse.value.toList();
-            if (infoValues.size() >= 2) {
-                std::vector<QString> protectedDirectories{};
-                for (const QString& dir : {
-                         infoValues.at(0).toString(),
-                         infoValues.at(1).toString(),
-                         mServerSettings->data().downloadDirectory
-                     }) {
-                    if (!dir.isEmpty()) {
-                        protectedDirectories.push_back(dir);
-                    }
-                }
-
-                for (size_t i = 0; i < hashes.size(); ++i) {
-                    const qsizetype baseIndex = 2 + static_cast<qsizetype>(i) * 3;
-                    if (baseIndex + 2 >= infoValues.size()) {
-                        break;
-                    }
-                    const auto& basePathVal = infoValues.at(baseIndex);
-                    const auto& dirVal = infoValues.at(baseIndex + 1);
-                    const auto& multiFileVal = infoValues.at(baseIndex + 2);
-                    if (!basePathVal.isValid() || !dirVal.isValid() || !multiFileVal.isValid()) {
-                        continue;
-                    }
-                    const auto path = basePathVal.toString();
-                    const auto directoryPath = dirVal.toString();
-                    auto containmentDirectory = directoryPath;
-                    if ((multiFileVal.toBool() || multiFileVal.toInt() != 0) && path == directoryPath) {
-                        // For multi-file torrents rtorrent stores the torrent root in both fields.
-                        // Allow deleting that root, but only as a child of its parent directory.
-                        const auto separatorIndex = directoryPath.lastIndexOf(QLatin1Char('/'));
-                        if (separatorIndex <= 0) {
-                            warning().log("Refusing to delete '{}': torrent root has no safe parent directory", path);
-                            continue;
-                        }
-                        containmentDirectory = directoryPath.left(separatorIndex);
-                    }
-                    if (isSafeToDeletePath(path, containmentDirectory, protectedDirectories)) {
-                        pathsToDelete[i] = path;
-                    } else {
-                        warning().log(
-                            "Refusing to delete '{}': path is not a safe child of torrent directory '{}'",
-                            path,
-                            containmentDirectory
-                        );
-                    }
-                }
-            }
+            pathsToDelete =
+                collectPathsToDelete(infoResponse.value.toList(), hashes, mServerSettings->data().downloadDirectory);
         }
 
         std::vector<Command> eraseCommands{};
@@ -577,7 +595,7 @@ namespace tremotesf {
         for (auto& hash : hashes) {
             eraseCommands.push_back({"d.erase"_L1, {std::move(hash)}});
         }
-        const auto eraseResponse = co_await callBatch(std::move(eraseCommands), false, false);
+        const auto eraseResponse = co_await callBatch(std::move(eraseCommands), UpdateOnSuccess::No, RetryOnError::No);
         const auto eraseResults = eraseResponse.value.toList();
 
         for (size_t i = 0; i < pathsToDelete.size(); ++i) {
@@ -585,11 +603,16 @@ namespace tremotesf {
             if (path.isEmpty()) {
                 continue;
             }
-            if (static_cast<qsizetype>(i) >= eraseResults.size() || !eraseResults.at(static_cast<qsizetype>(i)).isValid()) {
+            if (static_cast<qsizetype>(i) >= eraseResults.size()
+                || !eraseResults.at(static_cast<qsizetype>(i)).isValid()) {
                 warning().log("Skipping deletion of '{}': d.erase did not succeed", path);
                 continue;
             }
-            const auto response = co_await call({"execute.throw"_L1, {QString{}, "rm"_L1, "-rf"_L1, "--"_L1, path}}, false, false);
+            const auto response = co_await call(
+                {"execute.throw"_L1, {QString{}, "rm"_L1, "-rf"_L1, "--"_L1, path}},
+                UpdateOnSuccess::No,
+                RetryOnError::No
+            );
             if (!response.success) {
                 warning().log("Failed to delete '{}': {}", path, response.errorMessage);
             }
@@ -599,12 +622,14 @@ namespace tremotesf {
     }
 
     void Rpc::checkTorrents(std::span<const int> ids) {
-        mBackgroundRequestsCoroutineScope.launch(callBatch(commandsForTorrents(ids, "d.check_hash"_L1), true));
+        mBackgroundRequestsCoroutineScope.launch(
+            callBatch(commandsForTorrents(ids, "d.check_hash"_L1), UpdateOnSuccess::Yes)
+        );
     }
 
     void Rpc::reannounceTorrents(std::span<const int> ids) {
         mBackgroundRequestsCoroutineScope.launch(
-            callBatch(commandsForTorrents(ids, "d.tracker_announce.force"_L1), true)
+            callBatch(commandsForTorrents(ids, "d.tracker_announce.force"_L1), UpdateOnSuccess::Yes)
         );
     }
 
@@ -626,7 +651,7 @@ namespace tremotesf {
                 commands.push_back({command, {QString{}, std::move(value)}});
             }
         }
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), UpdateOnSuccess::Yes));
     }
 
     void Rpc::setTorrentsLabels(std::span<const int> ids, std::span<const QString> labels) {
@@ -638,28 +663,33 @@ namespace tremotesf {
                 commands.push_back({"d.custom1.set"_L1, {std::move(target), label}});
             }
         }
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), UpdateOnSuccess::Yes));
     }
 
     void Rpc::addTorrentTracker(int id, const QString& announce, int group) {
         if (auto target = targetForTorrent(id); !target.isEmpty()) {
-            mBackgroundRequestsCoroutineScope.launch(
-                call({"d.tracker.insert"_L1, {std::move(target), group, announce}}, true, false)
-            );
+            mBackgroundRequestsCoroutineScope.launch(call(
+                {"d.tracker.insert"_L1, {std::move(target), group, announce}},
+                UpdateOnSuccess::Yes,
+                RetryOnError::No
+            ));
         }
     }
 
     void Rpc::setTorrentPriority(int id, TorrentData::Priority priority) {
         if (auto target = targetForTorrent(id); !target.isEmpty()) {
-            mBackgroundRequestsCoroutineScope.launch(
-                call({"d.priority.set"_L1, {std::move(target), TorrentData::priorityToInt(priority)}}, true)
-            );
+            mBackgroundRequestsCoroutineScope.launch(call(
+                {"d.priority.set"_L1, {std::move(target), TorrentData::priorityToInt(priority)}},
+                UpdateOnSuccess::Yes
+            ));
         }
     }
 
     void Rpc::setTorrentPeersLimit(int id, int limit) {
         if (auto target = targetForTorrent(id); !target.isEmpty()) {
-            mBackgroundRequestsCoroutineScope.launch(call({"d.peers_max.set"_L1, {std::move(target), limit}}, true));
+            mBackgroundRequestsCoroutineScope.launch(
+                call({"d.peers_max.set"_L1, {std::move(target), limit}}, UpdateOnSuccess::Yes)
+            );
         }
     }
 
@@ -674,7 +704,7 @@ namespace tremotesf {
             commands.push_back({"f.priority.set"_L1, {hash + ":f"_L1 + QString::number(fileId), wanted ? 1 : 0}});
         }
         commands.push_back({"d.update_priorities"_L1, {hash}});
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), UpdateOnSuccess::Yes));
     }
 
     void Rpc::setTorrentFilesPriority(int id, std::span<const int> fileIds, TorrentFile::Priority priority) {
@@ -701,7 +731,7 @@ namespace tremotesf {
             commands.push_back({"f.priority.set"_L1, {hash + ":f"_L1 + QString::number(fileId), value}});
         }
         commands.push_back({"d.update_priorities"_L1, {hash}});
-        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+        mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), UpdateOnSuccess::Yes));
     }
 
     void Rpc::getTorrentFiles(int torrentId) {
@@ -791,7 +821,8 @@ namespace tremotesf {
     }
 
     Coroutine<> Rpc::shutdownServerImpl() {
-        const auto response = co_await call({"system.shutdown.normal"_L1, {QString{}}}, false, false);
+        const auto response =
+            co_await call({"system.shutdown.normal"_L1, {QString{}}}, UpdateOnSuccess::No, RetryOnError::No);
         if (response.success) {
             info().log("Successfully sent shutdown request, disconnecting");
             disconnect();
@@ -1068,6 +1099,9 @@ namespace tremotesf {
         mUpdateInProgress = true;
         struct Guard {
             bool& flag;
+            Guard() = delete;
+            explicit Guard(bool& f) : flag(f) {}
+            Q_DISABLE_COPY_MOVE(Guard)
             ~Guard() { flag = false; }
         } guard{mUpdateInProgress};
 

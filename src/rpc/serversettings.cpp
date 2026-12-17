@@ -37,6 +37,26 @@ namespace tremotesf {
             }
             return "allow"_L1;
         }
+
+        void applySpeedLimit(
+            const std::optional<bool>& limited,
+            const std::optional<int>& limit,
+            bool& dataLimited,
+            int& dataLimit,
+            QLatin1String key,
+            QVariantMap& properties
+        ) {
+            if (!limited && !limit) {
+                return;
+            }
+            if (limited) {
+                dataLimited = *limited;
+            }
+            if (limit) {
+                dataLimit = *limit;
+            }
+            properties.insert(key, dataLimited ? static_cast<qint64>(dataLimit) * bytesInKilobyte : qint64{0});
+        }
     }
 
     QStringList ServerSettings::requestCommands() {
@@ -107,31 +127,22 @@ namespace tremotesf {
             properties.insert("directory.default.set"_L1, mData.downloadDirectory);
         }
 
-        if (changes.downloadSpeedLimited || changes.downloadSpeedLimit) {
-            if (changes.downloadSpeedLimited) {
-                mData.downloadSpeedLimited = *changes.downloadSpeedLimited;
-            }
-            if (changes.downloadSpeedLimit) {
-                mData.downloadSpeedLimit = *changes.downloadSpeedLimit;
-            }
-            properties.insert(
-                "throttle.global_down.max_rate.set"_L1,
-                mData.downloadSpeedLimited ? static_cast<qint64>(mData.downloadSpeedLimit) * bytesInKilobyte : qint64{0}
-            );
-        }
-
-        if (changes.uploadSpeedLimited || changes.uploadSpeedLimit) {
-            if (changes.uploadSpeedLimited) {
-                mData.uploadSpeedLimited = *changes.uploadSpeedLimited;
-            }
-            if (changes.uploadSpeedLimit) {
-                mData.uploadSpeedLimit = *changes.uploadSpeedLimit;
-            }
-            properties.insert(
-                "throttle.global_up.max_rate.set"_L1,
-                mData.uploadSpeedLimited ? static_cast<qint64>(mData.uploadSpeedLimit) * bytesInKilobyte : qint64{0}
-            );
-        }
+        applySpeedLimit(
+            changes.downloadSpeedLimited,
+            changes.downloadSpeedLimit,
+            mData.downloadSpeedLimited,
+            mData.downloadSpeedLimit,
+            "throttle.global_down.max_rate.set"_L1,
+            properties
+        );
+        applySpeedLimit(
+            changes.uploadSpeedLimited,
+            changes.uploadSpeedLimit,
+            mData.uploadSpeedLimited,
+            mData.uploadSpeedLimit,
+            "throttle.global_up.max_rate.set"_L1,
+            properties
+        );
 
         if (changes.peerPort) {
             mData.peerPort = *changes.peerPort;

@@ -328,12 +328,14 @@ namespace tremotesf {
                 settings->set_rememberAddTorrentParameters(rememberAddTorrentParametersCheckBox->isChecked());
                 addTorrentParametersWidgets.saveToSettings();
                 if (showMainWindowWhenAddingTorrentsCheckBox) {
-                    settings->set_showMainWindowWhenAddingTorrent(showMainWindowWhenAddingTorrentsCheckBox->isChecked()
+                    settings->set_showMainWindowWhenAddingTorrent(
+                        showMainWindowWhenAddingTorrentsCheckBox->isChecked()
                     );
                 }
                 settings->set_showAddTorrentDialog(showDialogWhenAddingTorrentsCheckBox->isChecked());
                 settings->set_fillTorrentLinkFromClipboard(fillTorrentLinkFromKeyboardCheckBox->isChecked());
-                settings->set_askForMergingTrackersWhenAddingExistingTorrent(askForMergingTrackersCheckBox->isChecked()
+                settings->set_askForMergingTrackersWhenAddingExistingTorrent(
+                    askForMergingTrackersCheckBox->isChecked()
                 );
                 settings->set_mergeTrackersWhenAddingExistingTorrent(mergeTrackersCheckBox->isChecked());
             };
@@ -400,7 +402,8 @@ namespace tremotesf {
             notificationOnAddingTorrentCheckBox->setChecked(settings->get_notificationOnAddingTorrent());
             notificationOfFinishedTorrentsCheckBox->setChecked(settings->get_notificationOfFinishedTorrents());
             trayIconCheckBox->setChecked(settings->get_showTrayIcon());
-            addedSinceLastConnectionCheckBox->setChecked(settings->get_notificationsOnAddedTorrentsSinceLastConnection()
+            addedSinceLastConnectionCheckBox->setChecked(
+                settings->get_notificationsOnAddedTorrentsSinceLastConnection()
             );
             finishedSinceLastConnectionCheckBox->setChecked(
                 settings->get_notificationsOnFinishedTorrentsSinceLastConnection()

@@ -47,10 +47,10 @@ namespace tremotesf::impl {
             QString errorMessage{};
         };
 
-        Coroutine<Response> call(const QString& method, QVariantList parameters = {}, bool allowRetry = true);
+        Coroutine<Response> call(QString method, QVariantList parameters = {}, bool allowRetry = true);
 
     private:
-        Coroutine<Response> performRequest(const QByteArray& data, const QString& method, bool allowRetry);
+        Coroutine<Response> performRequest(QByteArray data, QString method, bool allowRetry);
 
         std::optional<RequestsConfiguration> mConfiguration{};
 

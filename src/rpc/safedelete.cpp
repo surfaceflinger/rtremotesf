@@ -4,6 +4,8 @@
 
 #include "safedelete.h"
 
+#include <algorithm>
+
 #include <QStringList>
 
 using namespace Qt::StringLiterals;
@@ -37,9 +39,8 @@ namespace tremotesf::impl {
         }
     }
 
-    bool isSafeToDeletePath(
-        const QString& path, const QString& directory, std::span<const QString> protectedDirectories
-    ) {
+    bool
+    isSafeToDeletePath(const QString& path, const QString& directory, std::span<const QString> protectedDirectories) {
         if (path.isEmpty() || directory.isEmpty()) {
             return false;
         }
@@ -66,18 +67,15 @@ namespace tremotesf::impl {
         if (systemDirectories().contains(normalizedDirectory)) {
             return false;
         }
-        for (const auto& protectedDir : protectedDirectories) {
+        return std::ranges::none_of(protectedDirectories, [&](const QString& protectedDir) {
             if (protectedDir.isEmpty() || !protectedDir.startsWith('/') || protectedDir.contains(QChar(0))) {
-                continue;
+                return false;
             }
             const auto normalizedProtected = normalizeUnixPath(protectedDir);
             if (normalizedProtected.isEmpty()) {
-                continue;
-            }
-            if (normalizedPath == normalizedProtected || normalizedProtected.startsWith(normalizedPath + '/')) {
                 return false;
             }
-        }
-        return true;
+            return normalizedPath == normalizedProtected || normalizedProtected.startsWith(normalizedPath + '/');
+        });
     }
 }

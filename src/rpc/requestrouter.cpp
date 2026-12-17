@@ -87,9 +87,8 @@ namespace tremotesf::impl {
         };
 
         template<typename Socket>
-        Coroutine<TransferResult> transfer(
-            Socket& socket, const QByteArray& requestData, const RequestRouter::RequestsConfiguration& configuration
-        ) {
+        Coroutine<TransferResult> transfer(QByteArray requestData, RequestRouter::RequestsConfiguration configuration) {
+            Socket socket{};
             QTimer timeoutTimer{};
             timeoutTimer.setSingleShot(true);
             bool timedOut = false;
@@ -197,17 +196,15 @@ namespace tremotesf::impl {
         mConfiguration.reset();
     }
 
-    Coroutine<RequestRouter::Response>
-    RequestRouter::call(const QString& method, QVariantList parameters, bool allowRetry) {
+    Coroutine<RequestRouter::Response> RequestRouter::call(QString method, QVariantList parameters, bool allowRetry) {
         if (!mConfiguration.has_value()) {
             throw std::runtime_error("Requests configuration is not set");
         }
         const auto requestData = scgi::makeRequest(xmlrpc::makeMethodCall(method, parameters));
-        co_return co_await performRequest(requestData, method, allowRetry);
+        co_return co_await performRequest(requestData, std::move(method), allowRetry);
     }
 
-    Coroutine<RequestRouter::Response>
-    RequestRouter::performRequest(const QByteArray& data, const QString& method, bool allowRetry) {
+    Coroutine<RequestRouter::Response> RequestRouter::performRequest(QByteArray data, QString method, bool allowRetry) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         const auto configuration = *mConfiguration;
         const int maxAttempts = allowRetry ? configuration.retryAttempts : 0;
@@ -215,11 +212,9 @@ namespace tremotesf::impl {
         TransferResult result{};
         for (int attempt = 0; attempt <= maxAttempts; ++attempt) {
             if (!configuration.socketPath.isEmpty()) {
-                QLocalSocket socket{};
-                result = co_await transfer(socket, data, configuration);
+                result = co_await transfer<QLocalSocket>(data, configuration);
             } else {
-                QTcpSocket socket{};
-                result = co_await transfer(socket, data, configuration);
+                result = co_await transfer<QTcpSocket>(data, configuration);
             }
             if (result.response.has_value()) {
                 break;

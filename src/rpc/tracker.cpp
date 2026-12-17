@@ -31,7 +31,7 @@ namespace tremotesf {
     bool Tracker::update(const QVariantList& row) {
         bool changed = false;
 
-        if (row.size() >= 1) {
+        if (!row.empty()) {
             QString announce(row.at(0).toString());
             if (announce != mAnnounce) {
                 changed = true;

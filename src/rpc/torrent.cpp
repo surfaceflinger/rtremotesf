@@ -164,7 +164,7 @@ namespace tremotesf {
 
     bool TorrentData::update(const QVariantList& values, bool firstTime, const Rpc* rpc) {
         bool changed = false;
-        if (static_cast<qsizetype>(values.size()) < static_cast<qsizetype>(UpdateKey::Count)) {
+        if (values.size() < static_cast<qsizetype>(UpdateKey::Count)) {
             warning().log(
                 "Torrent update has fewer values than expected: {} vs {}",
                 values.size(),
@@ -363,10 +363,14 @@ namespace tremotesf {
         setChanged(sizeWhenDone, newSizeWhenDone, changed);
         setChanged(
             percentDone,
-            newSizeWhenDone > 0 ? static_cast<double>(completedSize) / newSizeWhenDone : 0.0,
+            newSizeWhenDone > 0 ? static_cast<double>(completedSize) / static_cast<double>(newSizeWhenDone) : 0.0,
             changed
         );
-        setChanged(ratio, totalDownloaded > 0 ? static_cast<double>(totalUploaded) / totalDownloaded : 0.0, changed);
+        setChanged(
+            ratio,
+            totalDownloaded > 0 ? static_cast<double>(totalUploaded) / static_cast<double>(totalDownloaded) : 0.0,
+            changed
+        );
         setChanged(magnetLink, "magnet:?xt=urn:btih:"_L1 + hashString, changed);
 
         Status newStatus{};
@@ -382,9 +386,7 @@ namespace tremotesf {
         setChanged(status, newStatus, changed);
 
         Error newError{};
-        if (hashingFailed) {
-            newError = Error::LocalError;
-        } else if (!errorString.isEmpty() && !errorString.startsWith("Tracker:"_L1)) {
+        if (hashingFailed || (!errorString.isEmpty() && !errorString.startsWith("Tracker:"_L1))) {
             newError = Error::LocalError;
         }
         setChanged(error, newError, changed);

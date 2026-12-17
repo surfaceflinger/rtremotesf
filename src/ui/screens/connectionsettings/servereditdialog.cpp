@@ -401,7 +401,7 @@ namespace tremotesf {
         QObject::connect(mAddressLineEdit, &QLineEdit::textChanged, this, updateAcceptButtonState);
         QObject::connect(mSocketPathLineEdit, &QLineEdit::textChanged, this, updateAcceptButtonState);
 
-        return [=] {
+        return [=, this] {
             updateProxyFieldsVisibility();
             mAutoReconnectSpinBox->setEnabled(mAutoReconnectCheckBox->isChecked());
             updateAcceptButtonState();

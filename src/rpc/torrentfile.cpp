@@ -23,6 +23,10 @@ namespace tremotesf {
             }
             return std::min(size, completedChunks * chunkSize);
         }
+
+        TorrentFile::Priority priorityFromInt(int priorityValue) {
+            return priorityValue == 2 ? TorrentFile::Priority::High : TorrentFile::Priority::Normal;
+        }
     }
 
     TorrentFile::TorrentFile(const QVariantList& row, qint64 chunkSize) {
@@ -30,19 +34,7 @@ namespace tremotesf {
             path = row.at(0).toString();
             size = row.at(1).toLongLong();
         }
-        completedSize = completedSizeFromChunks(row, size, chunkSize);
-        if (row.size() >= 5) {
-            const auto priorityValue = row.at(4).toInt();
-            wanted = priorityValue > 0;
-            switch (priorityValue) {
-            case 2:
-                priority = Priority::High;
-                break;
-            default:
-                priority = Priority::Normal;
-                break;
-            }
-        }
+        update(row, chunkSize);
     }
 
     bool TorrentFile::update(const QVariantList& row, qint64 chunkSize) {
@@ -51,16 +43,7 @@ namespace tremotesf {
         if (row.size() >= 5) {
             const auto priorityValue = row.at(4).toInt();
             setChanged(wanted, priorityValue > 0, changed);
-            Priority newPriority{};
-            switch (priorityValue) {
-            case 2:
-                newPriority = Priority::High;
-                break;
-            default:
-                newPriority = Priority::Normal;
-                break;
-            }
-            setChanged(priority, newPriority, changed);
+            setChanged(priority, priorityFromInt(priorityValue), changed);
         }
         return changed;
     }

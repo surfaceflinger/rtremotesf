@@ -12,9 +12,9 @@ namespace tremotesf {
     namespace {
         QString flagsFromRow(const QVariantList& row) {
             QString flags{};
-            const auto appendFlag = [&](int index, QChar flag) {
+            const auto appendFlag = [&](int index, char16_t flag) {
                 if (index < row.size() && (row.at(index).toBool() || row.at(index).toInt() != 0)) {
-                    flags += flag;
+                    flags += QChar(flag);
                 }
             };
             appendFlag(5, u'E');

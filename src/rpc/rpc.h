@@ -164,13 +164,22 @@ namespace tremotesf {
             QVariantList parameters;
         };
 
-        Coroutine<impl::RequestRouter::Response>
-        call(Command command, bool updateIfSuccessful = false, bool allowRetry = true);
-        Coroutine<impl::RequestRouter::Response>
-        callBatch(std::vector<Command> commands, bool updateIfSuccessful = false, bool allowRetry = true);
+        enum class UpdateOnSuccess { No, Yes };
+        enum class RetryOnError { No, Yes };
+
+        Coroutine<impl::RequestRouter::Response> call(
+            Command command,
+            UpdateOnSuccess updateIfSuccessful = UpdateOnSuccess::No,
+            RetryOnError allowRetry = RetryOnError::Yes
+        );
+        Coroutine<impl::RequestRouter::Response> callBatch(
+            std::vector<Command> commands,
+            UpdateOnSuccess updateIfSuccessful = UpdateOnSuccess::No,
+            RetryOnError allowRetry = RetryOnError::Yes
+        );
 
         QString targetForTorrent(int id, const QString& suffix = {}) const;
-        std::vector<Command> commandsForTorrents(std::span<const int> ids, QString method) const;
+        std::vector<Command> commandsForTorrents(std::span<const int> ids, const QString& method) const;
 
         Coroutine<> addTorrentFileImpl(
             QString filePath,
@@ -192,7 +201,7 @@ namespace tremotesf {
         );
         Coroutine<> addTorrentLink(QString method, QVariantList parameters, QString link);
         Coroutine<> applyAddedTorrentSettings(
-            const QString& hash,
+            QString hash,
             QString downloadDirectory,
             std::span<const int> unwantedFiles,
             std::span<const int> highPriorityFiles,

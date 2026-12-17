@@ -61,7 +61,9 @@ private slots:
     }
 
     void errorStatusHeader() {
-        QVERIFY(!parseResponse("Status: 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n").errorMessage.isEmpty());
+        QVERIFY(
+            !parseResponse("Status: 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n").errorMessage.isEmpty()
+        );
         QVERIFY(!parseResponse("Status: 404 Not Found\r\nContent-Length: 0\r\n\r\n").errorMessage.isEmpty());
         QVERIFY(!parseResponse("Status: invalid\r\nContent-Length: 0\r\n\r\n").errorMessage.isEmpty());
     }

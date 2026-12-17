@@ -264,8 +264,19 @@ namespace tremotesf::xmlrpc {
         }
     }
 
+    namespace {
+        QVariant readNextValue(QXmlStreamReader& xml) {
+            while (!xml.atEnd()) {
+                if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == "value"_L1) {
+                    return parseValue(xml);
+                }
+            }
+            return {};
+        }
+    }
+
     QByteArray makeMethodCall(const QString& methodName, const QVariantList& parameters) {
-        QByteArray data{"<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCall><methodName>"};
+        QByteArray data{R"(<?xml version="1.0" encoding="UTF-8"?><methodCall><methodName>)"};
         appendEscaped(data, methodName);
         data.append("</methodName><params>");
         for (const auto& parameter : parameters) {
@@ -287,22 +298,14 @@ namespace tremotesf::xmlrpc {
                 continue;
             }
             if (xml.name() == "fault"_L1) {
-                while (!xml.atEnd()) {
-                    if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == "value"_L1) {
-                        const auto fault = parseValue(xml).toMap();
-                        response.fault = true;
-                        response.faultCode = fault.value("faultCode"_L1).toInt();
-                        response.faultString = fault.value("faultString"_L1).toString();
-                        break;
-                    }
+                if (const auto value = readNextValue(xml); value.isValid()) {
+                    const auto fault = value.toMap();
+                    response.fault = true;
+                    response.faultCode = fault.value("faultCode"_L1).toInt();
+                    response.faultString = fault.value("faultString"_L1).toString();
                 }
             } else if (xml.name() == "params"_L1) {
-                while (!xml.atEnd()) {
-                    if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == "value"_L1) {
-                        response.value = parseValue(xml);
-                        break;
-                    }
-                }
+                response.value = readNextValue(xml);
             }
         }
 
