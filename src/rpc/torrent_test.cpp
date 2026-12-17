@@ -224,6 +224,28 @@ private slots:
         QVERIFY(!model.data(QModelIndex{}, Qt::DisplayRole).isValid());
         QVERIFY(!model.torrentAtRow(0));
     }
+
+    void quotedRtorrentValueEscapesCommandsAndQuotes() {
+        QCOMPARE(impl::quotedRtorrentValue("plain"_L1), "\"plain\""_L1);
+        QCOMPARE(impl::quotedRtorrentValue("a\"b\\c"_L1), "\"a\\\"b\\\\c\""_L1);
+        QCOMPARE(
+            impl::quotedRtorrentValue("$execute.throw=sh,-c,id"_L1),
+            "(string.substr,\"_$execute.throw=sh,-c,id\",1)"_L1
+        );
+        QCOMPARE(
+            impl::quotedRtorrentValue(QStringLiteral("$\"\\a") + QChar(0) + QStringLiteral("b")),
+            "(string.substr,\"_$\\\"\\\\ab\",1)"_L1
+        );
+    }
+
+    void metadataTorrentIsNotFinished() {
+        Rpc rpc;
+        auto values = torrentValues();
+        values[6] = qint64(0); // d.left_bytes
+        values[23] = true; // d.is_meta
+        Torrent torrent(42, "0123456789012345678901234567890123456789"_L1, values, &rpc);
+        QVERIFY(!torrent.data().isFinished());
+    }
 };
 
 QTEST_GUILESS_MAIN(TorrentTest)

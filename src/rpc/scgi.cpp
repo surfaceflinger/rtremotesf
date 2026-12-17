@@ -9,6 +9,41 @@
 using namespace Qt::StringLiterals;
 
 namespace tremotesf::scgi {
+    namespace {
+        qsizetype findHeaderEnd(const QByteArray& data, qsizetype& separatorSize) {
+            auto headerEnd = data.indexOf("\r\n\r\n");
+            separatorSize = 4;
+            if (headerEnd == -1) {
+                headerEnd = data.indexOf("\n\n");
+                separatorSize = 2;
+            }
+            return headerEnd;
+        }
+
+        bool parseContentLength(const QByteArray& value, qsizetype& outLength) {
+            bool ok{};
+            const auto length = value.toLongLong(&ok);
+            if (!ok || length < 0) {
+                return false;
+            }
+            outLength = length;
+            return true;
+        }
+
+        bool parseStatusCode(const QByteArray& value, int& outCode) {
+            qsizetype end = 0;
+            while (end < value.size() && value.at(end) >= '0' && value.at(end) <= '9') {
+                ++end;
+            }
+            if (end == 0 || (end < value.size() && value.at(end) != ' ' && value.at(end) != '\t')) {
+                return false;
+            }
+            bool ok{};
+            outCode = value.first(end).toInt(&ok);
+            return ok;
+        }
+    }
+
     QByteArray makeRequest(const QByteArray& body) {
         QByteArray headers{"CONTENT_LENGTH"};
         headers.append('\0');
@@ -30,34 +65,34 @@ namespace tremotesf::scgi {
     }
 
     bool isResponseComplete(const QByteArray& data) {
-        auto headerEnd = data.indexOf("\r\n\r\n");
-        qsizetype separatorSize = 4;
-        if (headerEnd == -1) {
-            headerEnd = data.indexOf("\n\n");
-            separatorSize = 2;
-        }
+        qsizetype separatorSize = 0;
+        const auto headerEnd = findHeaderEnd(data, separatorSize);
         if (headerEnd == -1) {
             return false;
         }
         for (const auto& line : data.first(headerEnd).split('\n')) {
             const auto trimmed = line.trimmed();
-            if (!trimmed.toLower().startsWith("content-length:")) {
+            const auto colon = trimmed.indexOf(':');
+            if (colon == -1) {
                 continue;
             }
-            bool ok{};
-            const auto contentLength = trimmed.sliced(15).trimmed().toLongLong(&ok);
-            return ok && data.size() >= headerEnd + separatorSize + contentLength;
+            const auto name = trimmed.first(colon).trimmed();
+            if (name.compare("Content-Length"_L1, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            qsizetype contentLength = -1;
+            const auto value = trimmed.sliced(colon + 1).trimmed();
+            if (!parseContentLength(value, contentLength)) {
+                return false;
+            }
+            return data.size() - (headerEnd + separatorSize) >= contentLength;
         }
         return false;
     }
 
     Response parseResponse(const QByteArray& data) {
-        auto headerEnd = data.indexOf("\r\n\r\n");
-        qsizetype separatorSize = 4;
-        if (headerEnd == -1) {
-            headerEnd = data.indexOf("\n\n");
-            separatorSize = 2;
-        }
+        qsizetype separatorSize = 0;
+        const auto headerEnd = findHeaderEnd(data, separatorSize);
         if (headerEnd == -1) {
             return {.errorMessage = "Incomplete response headers"_L1};
         }
@@ -72,10 +107,13 @@ namespace tremotesf::scgi {
             const auto name = trimmed.first(colon).trimmed();
             const auto value = trimmed.sliced(colon + 1).trimmed();
             if (name.compare("Content-Length"_L1, Qt::CaseInsensitive) == 0) {
-                bool ok{};
-                contentLength = value.toLongLong(&ok);
-                if (!ok || contentLength < 0) {
+                if (!parseContentLength(value, contentLength)) {
                     return {.errorMessage = "Invalid Content-Length header"_L1};
+                }
+            } else if (name.compare("Status"_L1, Qt::CaseInsensitive) == 0) {
+                int statusCode = 0;
+                if (!parseStatusCode(value, statusCode) || statusCode < 200 || statusCode >= 300) {
+                    return {.errorMessage = "SCGI error status: "_L1 + QString::fromUtf8(value)};
                 }
             }
         }

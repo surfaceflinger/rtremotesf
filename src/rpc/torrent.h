@@ -101,7 +101,7 @@ namespace tremotesf {
         bool isMeta{};
 
         [[nodiscard]] bool hasError() const { return error != Error::None; }
-        [[nodiscard]] bool isFinished() const { return leftUntilDone == 0; }
+        [[nodiscard]] bool isFinished() const { return !isMeta && leftUntilDone == 0; }
         [[nodiscard]] bool isDownloadingStalled() const { return peersConnected == 0; }
         [[nodiscard]] bool isSeedingStalled() const { return peersConnected == 0; }
 

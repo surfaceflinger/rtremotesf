@@ -34,6 +34,7 @@ namespace tremotesf {
 
     namespace impl {
         class RequestRouter;
+        QString quotedRtorrentValue(QString value);
     }
 
     struct ConnectionConfiguration {
@@ -163,9 +164,10 @@ namespace tremotesf {
             QVariantList parameters;
         };
 
-        Coroutine<impl::RequestRouter::Response> call(Command command, bool updateIfSuccessful = false);
         Coroutine<impl::RequestRouter::Response>
-        callBatch(std::vector<Command> commands, bool updateIfSuccessful = false);
+        call(Command command, bool updateIfSuccessful = false, bool allowRetry = true);
+        Coroutine<impl::RequestRouter::Response>
+        callBatch(std::vector<Command> commands, bool updateIfSuccessful = false, bool allowRetry = true);
 
         QString targetForTorrent(int id, const QString& suffix = {}) const;
         std::vector<Command> commandsForTorrents(std::span<const int> ids, QString method) const;

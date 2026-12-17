@@ -2,11 +2,14 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <vector>
+
 #include <QTest>
 
 #include "safedelete.h"
 
 using namespace tremotesf::impl;
+using namespace Qt::StringLiterals;
 
 class SafeDeleteTest final : public QObject {
     Q_OBJECT
@@ -40,6 +43,8 @@ private slots:
     void relativePaths() {
         QVERIFY(!isSafeToDeletePath("foo", "downloads"));
         QVERIFY(!isSafeToDeletePath("./foo", "./downloads"));
+        QVERIFY(!isSafeToDeletePath("downloads/foo", "downloads"));
+        QVERIFY(!isSafeToDeletePath("/home/user/downloads/foo", "downloads"));
     }
 
     void emptyPaths() {
@@ -50,6 +55,17 @@ private slots:
     void trailingSlashes() {
         QVERIFY(isSafeToDeletePath("/home/user/downloads/foo/", "/home/user/downloads/"));
         QVERIFY(!isSafeToDeletePath("/home/user/downloads/", "/home/user/downloads/"));
+    }
+
+    void filenameWithDoubleDots() {
+        QVERIFY(isSafeToDeletePath("/home/user/downloads/Movie..2025.mkv", "/home/user/downloads"));
+    }
+
+    void protectedDirectories() {
+        const std::vector<QString> protectedDirs{"/home/user/downloads"_L1, "/home/user/sub/protected"_L1};
+        QVERIFY(!isSafeToDeletePath("/home/user/downloads", "/home/user", protectedDirs));
+        QVERIFY(!isSafeToDeletePath("/home/user/sub", "/home/user", protectedDirs));
+        QVERIFY(isSafeToDeletePath("/home/user/downloads/other", "/home/user/downloads", protectedDirs));
     }
 };
 

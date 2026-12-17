@@ -17,11 +17,11 @@ namespace tremotesf {
         constexpr int bytesInKilobyte = 1024;
 
         ServerSettingsData::EncryptionMode encryptionModeFromString(const QString& value) {
-            if (value.contains("prefer"_L1)) {
-                return ServerSettingsData::EncryptionMode::Preferred;
-            }
             if (value.contains("require"_L1)) {
                 return ServerSettingsData::EncryptionMode::Required;
+            }
+            if (value.contains("prefer"_L1)) {
+                return ServerSettingsData::EncryptionMode::Preferred;
             }
             return ServerSettingsData::EncryptionMode::Allowed;
         }
@@ -171,7 +171,7 @@ namespace tremotesf {
         setChanged(mData.pexEnabled, values.at(8).toBool() || values.at(8).toInt() != 0, changed);
 
         const auto dht = values.at(9).toMap().value("dht"_L1).toString();
-        setChanged(mData.dhtEnabled, dht != "disable"_L1 && dht != "off"_L1, changed);
+        setChanged(mData.dhtEnabled, !dht.isEmpty() && dht != "disable"_L1 && dht != "off"_L1, changed);
 
         setChanged(mData.maximumPeersPerTorrent, values.at(10).toInt(), changed);
 
@@ -184,13 +184,13 @@ namespace tremotesf {
         mRpc->setSessionProperties(
             {{"directory.default.set"_L1, mData.downloadDirectory},
              {"throttle.global_down.max_rate.set"_L1,
-              mData.downloadSpeedLimited ? mData.downloadSpeedLimit * bytesInKilobyte : 0},
+              mData.downloadSpeedLimited ? static_cast<qint64>(mData.downloadSpeedLimit) * bytesInKilobyte : qint64{0}},
              {"throttle.global_up.max_rate.set"_L1,
-              mData.uploadSpeedLimited ? mData.uploadSpeedLimit * bytesInKilobyte : 0},
+              mData.uploadSpeedLimited ? static_cast<qint64>(mData.uploadSpeedLimit) * bytesInKilobyte : qint64{0}},
              {"network.listen.port.set"_L1, mData.peerPort},
-             {"network.listen.port.random.set"_L1, mData.randomPortEnabled},
+             {"network.listen.port.random.set"_L1, mData.randomPortEnabled ? 1 : 0},
              {"protocol.encryption.set"_L1, encryptionModeToString(mData.encryptionMode)},
-             {"protocol.pex.set"_L1, mData.pexEnabled},
+             {"protocol.pex.set"_L1, mData.pexEnabled ? 1 : 0},
              {"dht.mode.set"_L1, mData.dhtEnabled ? "auto"_L1 : "disable"_L1},
              {"throttle.max_peers.normal.set"_L1, mData.maximumPeersPerTorrent}}
         );

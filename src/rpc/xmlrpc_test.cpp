@@ -94,6 +94,46 @@ private slots:
         const auto response = parseMethodResponse("<methodResponse><params>");
         QVERIFY(!response.parseError.isEmpty());
     }
+
+    void stripsIllegalControlCharacters() {
+        const QString input = QStringLiteral("a\x01\x08\t\n\rb\x1f");
+        const auto data = makeMethodCall("d.custom1.set"_L1, {input});
+        QVERIFY(data.contains("<string>a\t\n&#13;b</string>"_ba));
+        QVERIFY(!data.contains("&#1;"_ba));
+        QVERIFY(!data.contains("&#8;"_ba));
+        QVERIFY(!data.contains("&#31;"_ba));
+    }
+
+    void untypedAndEmptyValue() {
+        const auto entityResponse = parseMethodResponse(
+            "<?xml version=\"1.0\"?><methodResponse><params><param><value>a &amp; b</value></param>"
+            "</params></methodResponse>"
+        );
+        QVERIFY(entityResponse.parseError.isEmpty());
+        QCOMPARE(entityResponse.value.toString(), "a & b"_L1);
+
+        const auto emptyResponse = parseMethodResponse(
+            "<?xml version=\"1.0\"?><methodResponse><params><param><value/></param></params></methodResponse>"
+        );
+        QVERIFY(emptyResponse.parseError.isEmpty());
+        QVERIFY(emptyResponse.value.isValid());
+        QCOMPARE(emptyResponse.value.toString(), QString{});
+    }
+
+    void rejectsExcessiveNestingDepth() {
+        QByteArray xml{"<?xml version=\"1.0\"?><methodResponse><params><param><value>"};
+        for (int i = 0; i < 70; ++i) {
+            xml.append("<array><data><value>");
+        }
+        xml.append("<string>deep</string>");
+        for (int i = 0; i < 70; ++i) {
+            xml.append("</value></data></array>");
+        }
+        xml.append("</value></param></params></methodResponse>");
+
+        const auto response = parseMethodResponse(xml);
+        QVERIFY(!response.parseError.isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(XmlRpcTest)

@@ -37,16 +37,21 @@ namespace tremotesf::impl {
         }
     }
 
-    bool isSafeToDeletePath(const QString& path, const QString& directory) {
+    bool isSafeToDeletePath(
+        const QString& path, const QString& directory, std::span<const QString> protectedDirectories
+    ) {
         if (path.isEmpty() || directory.isEmpty()) {
+            return false;
+        }
+        if (!path.startsWith('/') || !directory.startsWith('/')) {
+            return false;
+        }
+        if (path.contains(QChar(0)) || directory.contains(QChar(0))) {
             return false;
         }
         const auto normalizedPath = normalizeUnixPath(path);
         const auto normalizedDirectory = normalizeUnixPath(directory);
         if (normalizedPath.isEmpty() || normalizedDirectory.isEmpty()) {
-            return false;
-        }
-        if (!normalizedPath.startsWith('/') || !normalizedDirectory.startsWith('/')) {
             return false;
         }
         if (normalizedPath == "/"_L1 || normalizedDirectory == "/"_L1) {
@@ -58,10 +63,21 @@ namespace tremotesf::impl {
         if (!normalizedPath.startsWith(normalizedDirectory + '/')) {
             return false;
         }
-        const auto relative = normalizedPath.sliced(normalizedDirectory.size() + 1);
-        if (relative.isEmpty() || relative.contains(".."_L1)) {
+        if (systemDirectories().contains(normalizedDirectory)) {
             return false;
         }
-        return !systemDirectories().contains(normalizedDirectory);
+        for (const auto& protectedDir : protectedDirectories) {
+            if (protectedDir.isEmpty() || !protectedDir.startsWith('/') || protectedDir.contains(QChar(0))) {
+                continue;
+            }
+            const auto normalizedProtected = normalizeUnixPath(protectedDir);
+            if (normalizedProtected.isEmpty()) {
+                continue;
+            }
+            if (normalizedPath == normalizedProtected || normalizedProtected.startsWith(normalizedPath + '/')) {
+                return false;
+            }
+        }
+        return true;
     }
 }

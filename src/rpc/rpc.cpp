@@ -37,14 +37,23 @@ SPECIALIZE_FORMATTER_FOR_QDEBUG(QHostAddress)
 namespace tremotesf {
     using namespace impl;
 
+    namespace impl {
+        QString quotedRtorrentValue(QString value) {
+            value.remove(QChar(0));
+            const auto quote = [](QString text) {
+                text.replace(QLatin1Char('\\'), "\\\\"_L1);
+                text.replace(QLatin1Char('"'), "\\\""_L1);
+                return '"' + text + '"';
+            };
+            if (value.startsWith(QLatin1Char('$'))) {
+                return "(string.substr,"_L1 + quote('_' + value) + ",1)"_L1;
+            }
+            return quote(std::move(value));
+        }
+    }
+
     namespace {
         constexpr auto torrentsView = "main"_L1;
-
-        QString quotedRtorrentValue(QString value) {
-            value.replace(QLatin1Char('\\'), "\\\\"_L1);
-            value.replace(QLatin1Char('"'), "\\\""_L1);
-            return '"' + value + '"';
-        }
 
         // rtorrent has a single custom field for labels, so keep all of them
         // newline-separated. The label editor only accepts single-line text.
@@ -230,15 +239,16 @@ namespace tremotesf {
         return commands;
     }
 
-    Coroutine<RequestRouter::Response> Rpc::call(Command command, bool updateIfSuccessful) {
-        auto response = co_await mRequestRouter->call(command.method, std::move(command.parameters));
+    Coroutine<RequestRouter::Response> Rpc::call(Command command, bool updateIfSuccessful, bool allowRetry) {
+        auto response = co_await mRequestRouter->call(command.method, std::move(command.parameters), allowRetry);
         if (updateIfSuccessful && response.success && isConnected()) {
             mBackgroundRequestsCoroutineScope.launch(updateData());
         }
         co_return response;
     }
 
-    Coroutine<RequestRouter::Response> Rpc::callBatch(std::vector<Command> commands, bool updateIfSuccessful) {
+    Coroutine<RequestRouter::Response>
+    Rpc::callBatch(std::vector<Command> commands, bool updateIfSuccessful, bool allowRetry) {
         if (commands.empty()) {
             co_return RequestRouter::Response{.value = QVariantList{}, .success = true};
         }
@@ -249,7 +259,7 @@ namespace tremotesf {
             calls.append(QVariantMap{{u"methodName"_s, command.method}, {u"params"_s, std::move(command.parameters)}});
         }
 
-        auto response = co_await mRequestRouter->call("system.multicall"_L1, {std::move(calls)});
+        auto response = co_await mRequestRouter->call("system.multicall"_L1, {std::move(calls)}, allowRetry);
         if (!response.success) {
             co_return response;
         }
@@ -342,7 +352,7 @@ namespace tremotesf {
             co_return;
         }
 
-        auto response = co_await call({"load.raw"_L1, {QString{}, loaded->data}});
+        auto response = co_await call({"load.raw"_L1, {QString{}, loaded->data}}, false, false);
         if (!response.success) {
             emit torrentAddError(filePath);
             co_return;
@@ -422,7 +432,7 @@ namespace tremotesf {
     }
 
     Coroutine<> Rpc::addTorrentLink(QString method, QVariantList parameters, QString link) {
-        const auto response = co_await call(Command{std::move(method), std::move(parameters)});
+        const auto response = co_await call(Command{std::move(method), std::move(parameters)}, false, false);
         if (!response.success) {
             emit torrentAddError(link);
         }
@@ -480,7 +490,10 @@ namespace tremotesf {
         hashes.reserve(ids.size());
         for (const int id : ids) {
             if (const auto torrent = torrentById(id)) {
-                hashes.push_back(torrent->data().hashString);
+                const auto& hash = torrent->data().hashString;
+                if (std::ranges::find(hashes, hash) == hashes.end()) {
+                    hashes.push_back(hash);
+                }
             }
         }
         if (deleteFiles) {
@@ -491,41 +504,70 @@ namespace tremotesf {
             for (auto& hash : hashes) {
                 commands.push_back({"d.erase"_L1, {std::move(hash)}});
             }
-            mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true));
+            mBackgroundRequestsCoroutineScope.launch(callBatch(std::move(commands), true, false));
         }
     }
 
     Coroutine<> Rpc::removeTorrentsImpl(std::vector<QString> hashes, bool deleteFiles) {
-        std::vector<QString> pathsToDelete{};
-        if (deleteFiles) {
+        std::vector<QString> pathsToDelete(hashes.size());
+        if (deleteFiles && !hashes.empty()) {
+            std::vector<Command> infoCommands{};
+            infoCommands.reserve(2 + hashes.size() * 3);
+            infoCommands.push_back({"directory.default.realpath.or_empty"_L1, {QString{}}});
+            infoCommands.push_back({"session.path.realpath.or_empty"_L1, {QString{}}});
             for (const auto& hash : hashes) {
-                auto basePath = co_await call({"d.base_path.realpath.or_empty"_L1, {hash}});
-                auto directory = co_await call({"d.directory.realpath.or_empty"_L1, {hash}});
-                auto multiFile = co_await call({"d.is_multi_file"_L1, {hash}});
-                if (!basePath.success || !directory.success || !multiFile.success) {
-                    continue;
+                infoCommands.push_back({"d.base_path.realpath.or_empty"_L1, {hash}});
+                infoCommands.push_back({"d.directory.realpath.or_empty"_L1, {hash}});
+                infoCommands.push_back({"d.is_multi_file"_L1, {hash}});
+            }
+
+            const auto infoResponse = co_await callBatch(std::move(infoCommands));
+            const auto infoValues = infoResponse.value.toList();
+            if (infoValues.size() >= 2) {
+                std::vector<QString> protectedDirectories{};
+                for (const QString& dir : {
+                         infoValues.at(0).toString(),
+                         infoValues.at(1).toString(),
+                         mServerSettings->data().downloadDirectory
+                     }) {
+                    if (!dir.isEmpty()) {
+                        protectedDirectories.push_back(dir);
+                    }
                 }
-                const auto path = basePath.value.toString();
-                const auto directoryPath = directory.value.toString();
-                auto containmentDirectory = directoryPath;
-                if ((multiFile.value.toBool() || multiFile.value.toInt() != 0) && path == directoryPath) {
-                    // For multi-file torrents rtorrent stores the torrent root in both fields.
-                    // Allow deleting that root, but only as a child of its parent directory.
-                    const auto separatorIndex = directoryPath.lastIndexOf(QLatin1Char('/'));
-                    if (separatorIndex <= 0) {
-                        warning().log("Refusing to delete '{}': torrent root has no safe parent directory", path);
+
+                for (size_t i = 0; i < hashes.size(); ++i) {
+                    const qsizetype baseIndex = 2 + static_cast<qsizetype>(i) * 3;
+                    if (baseIndex + 2 >= infoValues.size()) {
+                        break;
+                    }
+                    const auto& basePathVal = infoValues.at(baseIndex);
+                    const auto& dirVal = infoValues.at(baseIndex + 1);
+                    const auto& multiFileVal = infoValues.at(baseIndex + 2);
+                    if (!basePathVal.isValid() || !dirVal.isValid() || !multiFileVal.isValid()) {
                         continue;
                     }
-                    containmentDirectory = directoryPath.left(separatorIndex);
-                }
-                if (isSafeToDeletePath(path, containmentDirectory)) {
-                    pathsToDelete.push_back(path);
-                } else {
-                    warning().log(
-                        "Refusing to delete '{}': path is not a safe child of torrent directory '{}'",
-                        path,
-                        containmentDirectory
-                    );
+                    const auto path = basePathVal.toString();
+                    const auto directoryPath = dirVal.toString();
+                    auto containmentDirectory = directoryPath;
+                    if ((multiFileVal.toBool() || multiFileVal.toInt() != 0) && path == directoryPath) {
+                        // For multi-file torrents rtorrent stores the torrent root in both fields.
+                        // Allow deleting that root, but only as a child of its parent directory.
+                        const auto separatorIndex = directoryPath.lastIndexOf(QLatin1Char('/'));
+                        if (separatorIndex <= 0) {
+                            warning().log("Refusing to delete '{}': torrent root has no safe parent directory", path);
+                            continue;
+                        }
+                        containmentDirectory = directoryPath.left(separatorIndex);
+                    }
+                    if (isSafeToDeletePath(path, containmentDirectory, protectedDirectories)) {
+                        pathsToDelete[i] = path;
+                    } else {
+                        warning().log(
+                            "Refusing to delete '{}': path is not a safe child of torrent directory '{}'",
+                            path,
+                            containmentDirectory
+                        );
+                    }
                 }
             }
         }
@@ -535,10 +577,19 @@ namespace tremotesf {
         for (auto& hash : hashes) {
             eraseCommands.push_back({"d.erase"_L1, {std::move(hash)}});
         }
-        co_await callBatch(std::move(eraseCommands));
+        const auto eraseResponse = co_await callBatch(std::move(eraseCommands), false, false);
+        const auto eraseResults = eraseResponse.value.toList();
 
-        for (const auto& path : pathsToDelete) {
-            const auto response = co_await call({"execute.throw"_L1, {QString{}, "rm"_L1, "-rf"_L1, "--"_L1, path}});
+        for (size_t i = 0; i < pathsToDelete.size(); ++i) {
+            const auto& path = pathsToDelete[i];
+            if (path.isEmpty()) {
+                continue;
+            }
+            if (static_cast<qsizetype>(i) >= eraseResults.size() || !eraseResults.at(static_cast<qsizetype>(i)).isValid()) {
+                warning().log("Skipping deletion of '{}': d.erase did not succeed", path);
+                continue;
+            }
+            const auto response = co_await call({"execute.throw"_L1, {QString{}, "rm"_L1, "-rf"_L1, "--"_L1, path}}, false, false);
             if (!response.success) {
                 warning().log("Failed to delete '{}': {}", path, response.errorMessage);
             }
@@ -593,7 +644,7 @@ namespace tremotesf {
     void Rpc::addTorrentTracker(int id, const QString& announce, int group) {
         if (auto target = targetForTorrent(id); !target.isEmpty()) {
             mBackgroundRequestsCoroutineScope.launch(
-                call({"d.tracker.insert"_L1, {std::move(target), group, announce}}, true)
+                call({"d.tracker.insert"_L1, {std::move(target), group, announce}}, true, false)
             );
         }
     }
@@ -740,7 +791,7 @@ namespace tremotesf {
     }
 
     Coroutine<> Rpc::shutdownServerImpl() {
-        const auto response = co_await call({"system.shutdown"_L1, {QString{}}});
+        const auto response = co_await call({"system.shutdown.normal"_L1, {QString{}}}, false, false);
         if (response.success) {
             info().log("Successfully sent shutdown request, disconnecting");
             disconnect();

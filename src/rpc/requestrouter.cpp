@@ -48,6 +48,10 @@ namespace tremotesf::impl {
                                  signalPointer,
                                  &mReceiver,
                                  [this, handle] {
+                                     if (mTriggered) {
+                                         return;
+                                     }
+                                     mTriggered = true;
                                      QMetaObject::invokeMethod(
                                          &mReceiver,
                                          [handle] { resume(handle); },
@@ -68,6 +72,7 @@ namespace tremotesf::impl {
             const Sender* mSender;
             std::tuple<Signals...> mSignalPointers;
             QObject mReceiver{};
+            bool mTriggered{false};
         };
 
         template<typename Sender, typename... Signals>
@@ -192,20 +197,23 @@ namespace tremotesf::impl {
         mConfiguration.reset();
     }
 
-    Coroutine<RequestRouter::Response> RequestRouter::call(const QString& method, QVariantList parameters) {
+    Coroutine<RequestRouter::Response>
+    RequestRouter::call(const QString& method, QVariantList parameters, bool allowRetry) {
         if (!mConfiguration.has_value()) {
             throw std::runtime_error("Requests configuration is not set");
         }
         const auto requestData = scgi::makeRequest(xmlrpc::makeMethodCall(method, parameters));
-        co_return co_await performRequest(requestData, method);
+        co_return co_await performRequest(requestData, method, allowRetry);
     }
 
-    Coroutine<RequestRouter::Response> RequestRouter::performRequest(const QByteArray& data, const QString& method) {
+    Coroutine<RequestRouter::Response>
+    RequestRouter::performRequest(const QByteArray& data, const QString& method, bool allowRetry) {
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         const auto configuration = *mConfiguration;
+        const int maxAttempts = allowRetry ? configuration.retryAttempts : 0;
 
         TransferResult result{};
-        for (int attempt = 0; attempt <= configuration.retryAttempts; ++attempt) {
+        for (int attempt = 0; attempt <= maxAttempts; ++attempt) {
             if (!configuration.socketPath.isEmpty()) {
                 QLocalSocket socket{};
                 result = co_await transfer(socket, data, configuration);
@@ -217,7 +225,7 @@ namespace tremotesf::impl {
                 break;
             }
             warning().log("SCGI request for method '{}' failed: {}", method, result.errorMessage);
-            if (attempt < configuration.retryAttempts) {
+            if (attempt < maxAttempts) {
                 debug().log("Retrying '{}' request, retry attempts = {}", method, attempt + 1);
             }
         }

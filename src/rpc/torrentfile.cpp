@@ -11,10 +11,16 @@
 namespace tremotesf {
     namespace {
         qint64 completedSizeFromChunks(const QVariantList& row, qint64 size, qint64 chunkSize) {
-            if (row.size() < 3) {
+            if (row.size() < 3 || chunkSize <= 0 || size <= 0) {
                 return 0;
             }
             const auto completedChunks = row.at(2).toLongLong();
+            if (completedChunks <= 0) {
+                return 0;
+            }
+            if (completedChunks > size / chunkSize) {
+                return size;
+            }
             return std::min(size, completedChunks * chunkSize);
         }
     }

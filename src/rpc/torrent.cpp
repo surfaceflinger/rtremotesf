@@ -225,12 +225,16 @@ namespace tremotesf {
         case TorrentData::UpdateKey::IsMultiFile:
             setChanged(isMultiFile, value.toBool() || value.toInt() != 0, changed);
             return;
-        case TorrentData::UpdateKey::DownloadDirectory:
-            setChanged(rootDirectory, normalizePath(value.toString(), rpc->serverSettings()->data().pathOs), changed);
+        case TorrentData::UpdateKey::DownloadDirectory: {
+            const auto pathOs = rpc ? rpc->serverSettings()->data().pathOs : PathOs::Unix;
+            setChanged(rootDirectory, normalizePath(value.toString(), pathOs), changed);
             return;
-        case TorrentData::UpdateKey::BasePath:
-            setChanged(basePath, normalizePath(value.toString(), rpc->serverSettings()->data().pathOs), changed);
+        }
+        case TorrentData::UpdateKey::BasePath: {
+            const auto pathOs = rpc ? rpc->serverSettings()->data().pathOs : PathOs::Unix;
+            setChanged(basePath, normalizePath(value.toString(), pathOs), changed);
             return;
+        }
         case TorrentData::UpdateKey::Labels: {
             std::vector<QString> newLabels{};
             for (const auto& label : value.toString().split(QLatin1Char('\n'))) {
@@ -354,7 +358,7 @@ namespace tremotesf {
         // Clamp it to the chunks rtorrent still wants, so partially selected
         // torrents report their real remaining size.
         const auto wantedLeft = chunkSize > 0 ? static_cast<qint64>(wantedChunks) * chunkSize : leftUntilDone;
-        setChanged(leftUntilDone, std::min(leftUntilDone, wantedLeft), changed);
+        setChanged(leftUntilDone, std::max<qint64>(0, std::min(leftUntilDone, wantedLeft)), changed);
         const auto newSizeWhenDone = completedSize + leftUntilDone;
         setChanged(sizeWhenDone, newSizeWhenDone, changed);
         setChanged(

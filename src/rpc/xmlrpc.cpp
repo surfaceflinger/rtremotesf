@@ -10,6 +10,8 @@ using namespace Qt::StringLiterals;
 
 namespace tremotesf::xmlrpc {
     namespace {
+        constexpr int maxNestingDepth = 64;
+
         void appendEscaped(QByteArray& out, const QString& value) {
             const QByteArray utf8 = value.toUtf8();
             for (const char c : utf8) {
@@ -27,11 +29,7 @@ namespace tremotesf::xmlrpc {
                     out.append("&#13;");
                     break;
                 default:
-                    if (static_cast<unsigned char>(c) < 0x20 && c != '\t' && c != '\n') {
-                        out.append("&#");
-                        out.append(QByteArray::number(static_cast<unsigned char>(c)));
-                        out.append(';');
-                    } else {
+                    if (static_cast<unsigned char>(c) >= 0x20 || c == '\t' || c == '\n') {
                         out.append(c);
                     }
                 }
@@ -40,7 +38,18 @@ namespace tremotesf::xmlrpc {
 
         void appendInteger(QByteArray& out, const QVariant& value) {
             out.append("<i8>");
-            out.append(value.toString().toUtf8());
+            switch (value.typeId()) {
+            case QMetaType::UInt:
+            case QMetaType::ULong:
+            case QMetaType::ULongLong:
+            case QMetaType::UShort:
+            case QMetaType::UChar:
+                out.append(QByteArray::number(value.toULongLong()));
+                break;
+            default:
+                out.append(QByteArray::number(value.toLongLong()));
+                break;
+            }
             out.append("</i8>");
         }
 
@@ -121,11 +130,15 @@ namespace tremotesf::xmlrpc {
             out.append("</value>");
         }
 
-        QVariant parseValue(QXmlStreamReader& xml);
+        QVariant parseValue(QXmlStreamReader& xml, int depth = 0);
 
-        QVariant parseArray(QXmlStreamReader& xml) {
+        QVariant parseArray(QXmlStreamReader& xml, int depth) {
+            if (depth > maxNestingDepth) {
+                xml.raiseError("Maximum XML-RPC nesting depth exceeded"_L1);
+                return {};
+            }
             QVariantList list{};
-            while (!xml.atEnd()) {
+            while (!xml.atEnd() && !xml.hasError()) {
                 if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == "data"_L1) {
                     break;
                 }
@@ -133,11 +146,11 @@ namespace tremotesf::xmlrpc {
                     return list;
                 }
             }
-            while (!xml.atEnd()) {
+            while (!xml.atEnd() && !xml.hasError()) {
                 const auto token = xml.readNext();
                 if (token == QXmlStreamReader::StartElement) {
                     if (xml.name() == "value"_L1) {
-                        list.append(parseValue(xml));
+                        list.append(parseValue(xml, depth + 1));
                     } else {
                         xml.skipCurrentElement();
                     }
@@ -145,7 +158,7 @@ namespace tremotesf::xmlrpc {
                     break;
                 }
             }
-            while (!xml.atEnd()) {
+            while (!xml.atEnd() && !xml.hasError()) {
                 if (xml.readNext() == QXmlStreamReader::EndElement && xml.name() == "array"_L1) {
                     break;
                 }
@@ -153,9 +166,13 @@ namespace tremotesf::xmlrpc {
             return list;
         }
 
-        QVariant parseStruct(QXmlStreamReader& xml) {
+        QVariant parseStruct(QXmlStreamReader& xml, int depth) {
+            if (depth > maxNestingDepth) {
+                xml.raiseError("Maximum XML-RPC nesting depth exceeded"_L1);
+                return {};
+            }
             QVariantMap map{};
-            while (!xml.atEnd()) {
+            while (!xml.atEnd() && !xml.hasError()) {
                 const auto token = xml.readNext();
                 if (token == QXmlStreamReader::EndElement && xml.name() == "struct"_L1) {
                     break;
@@ -165,7 +182,7 @@ namespace tremotesf::xmlrpc {
                 }
                 QString name{};
                 QVariant value{};
-                while (!xml.atEnd()) {
+                while (!xml.atEnd() && !xml.hasError()) {
                     const auto memberToken = xml.readNext();
                     if (memberToken == QXmlStreamReader::EndElement && xml.name() == "member"_L1) {
                         break;
@@ -176,7 +193,7 @@ namespace tremotesf::xmlrpc {
                     if (xml.name() == "name"_L1) {
                         name = xml.readElementText();
                     } else if (xml.name() == "value"_L1) {
-                        value = parseValue(xml);
+                        value = parseValue(xml, depth + 1);
                     } else {
                         xml.skipCurrentElement();
                     }
@@ -186,7 +203,7 @@ namespace tremotesf::xmlrpc {
             return map;
         }
 
-        QVariant parseTypedValue(QXmlStreamReader& xml) {
+        QVariant parseTypedValue(QXmlStreamReader& xml, int depth) {
             const auto name = xml.name();
             if (name == "string"_L1 || name == "dateTime.iso8601"_L1) {
                 return xml.readElementText();
@@ -212,28 +229,38 @@ namespace tremotesf::xmlrpc {
                 return {};
             }
             if (name == "array"_L1) {
-                return parseArray(xml);
+                return parseArray(xml, depth);
             }
             if (name == "struct"_L1) {
-                return parseStruct(xml);
+                return parseStruct(xml, depth);
             }
             xml.skipCurrentElement();
             return {};
         }
 
-        QVariant parseValue(QXmlStreamReader& xml) {
+        QVariant parseValue(QXmlStreamReader& xml, int depth) {
+            if (depth > maxNestingDepth) {
+                xml.raiseError("Maximum XML-RPC nesting depth exceeded"_L1);
+                return {};
+            }
             QVariant value{};
-            while (!xml.atEnd()) {
+            bool hasTypedValue = false;
+            QString text{};
+            while (!xml.atEnd() && !xml.hasError()) {
                 const auto token = xml.readNext();
                 if (token == QXmlStreamReader::StartElement) {
-                    value = parseTypedValue(xml);
+                    hasTypedValue = true;
+                    value = parseTypedValue(xml, depth);
                 } else if (token == QXmlStreamReader::EndElement && xml.name() == "value"_L1) {
                     break;
-                } else if (token == QXmlStreamReader::Characters && !xml.isWhitespace()) {
-                    value = xml.text().toString();
+                } else if (token == QXmlStreamReader::Characters) {
+                    text += xml.text();
                 }
             }
-            return value;
+            if (xml.hasError()) {
+                return {};
+            }
+            return hasTypedValue ? value : QVariant(text);
         }
     }
 
@@ -254,7 +281,7 @@ namespace tremotesf::xmlrpc {
         QXmlStreamReader xml(data);
         Response response{};
 
-        while (!xml.atEnd() && !response.fault && !response.value.isValid()) {
+        while (!xml.atEnd() && !xml.hasError() && !response.fault && !response.value.isValid()) {
             const auto token = xml.readNext();
             if (token != QXmlStreamReader::StartElement) {
                 continue;
