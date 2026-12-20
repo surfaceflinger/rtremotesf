@@ -44,6 +44,13 @@ ctest --test-dir build --output-on-failure
 - **No retries on mutations**: pass `RetryOnError::No` (`allowRetry = false`) on non-idempotent RPCs (`load.raw`, `load.start`, `load.normal`, `d.erase`, `execute.throw`, `d.tracker.insert`, `system.shutdown.normal`).
 - **Coroutines**: pass coroutine parameters by value (especially `QString`, `QByteArray`, and `QStringList`), and construct local sockets inside `transfer<Socket>()`, to prevent dangling references across `co_await` suspension points.
 
+## CI
+
+- **`gh` CLI**: pass `-R surfaceflinger/rtremotesf` when no default remote repo is configured.
+- **`build-deb` pinning**: `.github/workflows/main.yml` pins `equeim/tremotesf-debian` to a commit SHA matching `project(... VERSION ...)` in `CMakeLists.txt` because `make-source-archive.py --debian` builds `tremotesf_<VERSION>.orig.tar.gz` and `dpkg-source` (`3.0 (quilt)`) rejects a mismatched `debian/changelog` version. `.github/workflows/release.yml` pins via `github.event.release.tag_name`.
+- **Known transient flakes**: `opensuse/tumbleweed:latest` OSS mirror metadata 404s (`zypper` exit 104) and macOS hosted runner capacity cancellations.
+- **YAML validation**: `python3` lacks `pyyaml`; use `nix run nixpkgs#yq-go`.
+
 ## Upstream Merges (`equeim/tremotesf2`)
 
-Fetch `https://github.com/equeim/tremotesf2.git master`. When merging, keep rtorrent's `ServerSettings` and `ServerSettingsToSave` subset, and skip Transmission-only `ServerCapabilities` and unsupported session settings.
+Fetch `https://github.com/equeim/tremotesf2.git master`. When merging, keep rtorrent's `ServerSettings` and `ServerSettingsToSave` subset, skip Transmission-only `ServerCapabilities` and unsupported session settings, and update the pinned `equeim/tremotesf-debian` `ref` in `.github/workflows/main.yml` if `CMakeLists.txt` `VERSION` changes.
